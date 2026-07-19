@@ -1,0 +1,17 @@
+---
+# Default variables for grafana role 
+ 
+# Google OAuth
+grafana_oauth_google_enabled: false
+grafana_oauth_google_client_id: ""
+grafana_oauth_google_client_secret: ""
+grafana_oauth_google_scopes: "https://www.googleapis.com/auth/userinfo.profile https://www.googleapis.com/auth/userinfo.email"
+grafana_oauth_google_auth_url: ""
+grafana_oauth_google_token_url: ""
+grafana_oauth_google_allowed_domains: []
+grafana_oauth_google_allowed_groups: []
+grafana_oauth_google_use_pkce: true
+grafana_oauth_auto_login: false
+grafana_allow_sign_up: true
+grafana_oauth_role_attribute_path: ""
+grafana_oauth_allow_assign_grafana_admin: false

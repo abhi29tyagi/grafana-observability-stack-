@@ -1,0 +1,27 @@
+---
+# MinIO User Configuration
+minio_user: "minio"
+
+# MinIO Access Credentials (CHANGE THESE IN PRODUCTION!)
+# Set via environment variables MINIO_ACCESS_KEY and MINIO_SECRET_KEY
+# or override in group_vars
+
+# MinIO Data Directory
+minio_data_dir: "/data/minio"
+
+# MinIO Logs Directory
+minio_logs_dir: "/var/log/minio"
+
+# MinIO Binary URL
+minio_binary_url: "https://dl.min.io/server/minio/release/linux-amd64/minio"
+
+# MinIO Service Configuration
+minio_console_port: "9001"
+minio_api_port: "9000"
+
+# System Configuration
+minio_file_limit: "65536"
+
+# MinIO Logging Configuration
+minio_log_level: "info"
+minio_audit_log: "on" 

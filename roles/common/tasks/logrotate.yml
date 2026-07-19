@@ -1,0 +1,37 @@
+---
+- name: Update apt cache (with retries)
+  become: yes
+  apt:
+    update_cache: yes
+    cache_valid_time: 3600
+  register: apt_cache_update
+  until: apt_cache_update is succeeded
+  retries: 3
+  delay: 10
+
+- name: Ensure logrotate is installed
+  apt:
+    name: logrotate
+    state: present
+  register: logrotate_install
+  until: logrotate_install is succeeded
+  retries: 3
+  delay: 10
+
+- name: Configure logrotate for target log file
+  copy:
+    dest: "/etc/logrotate.d/{{ logrotate_name | default('custom') }}"
+    content: |
+      {{ logrotate_log_path }} {
+        daily
+        rotate {{ logrotate_rotate | default(7) }}
+        compress
+        missingok
+        notifempty
+        copytruncate
+        create {{ logrotate_mode | default('0640') }} {{ logrotate_owner | default('root') }} {{ logrotate_group | default('root') }}
+      }
+    owner: root
+    group: root
+    mode: '0644'
+  when: logrotate_name is defined and logrotate_log_path is defined and logrotate_owner is defined and logrotate_group is defined and logrotate_mode is defined and logrotate_rotate is defined

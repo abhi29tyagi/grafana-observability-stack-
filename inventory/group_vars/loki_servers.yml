@@ -1,0 +1,9 @@
+# Loki group variables for [Loki_servers]
+loki_s3_url: "http://10.24.13.27:9000"
+loki_s3_bucket_non_prod: "loki-non-prod-logs"
+loki_s3_bucket_prod: "loki-prod-logs"
+loki_s3_access_key: "minioadmin"
+loki_s3_secret_key: "{{ lookup('env', 'MINIO_SECRET_KEY') | default(omit) }}"
+loki_log_level: "{{ lookup('env', 'LOKI_LOG_LEVEL') | default('info', true) }}"
+loki_log_retention_period_non_prod: "{{ lookup('env', 'LOKI_LOG_RETENTION_PERIOD_NON_PROD') | default('170h', true) }}"
+loki_log_retention_period_prod: "{{ lookup('env', 'LOKI_LOG_RETENTION_PERIOD_PROD') | default('720h', true) }}"

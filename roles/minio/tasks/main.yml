@@ -1,0 +1,91 @@
+---
+- name: Validate MinIO secret key is provided
+  fail:
+    msg: "MINIO_SECRET_KEY environment variable must be set. Export it before running the playbook: export MINIO_SECRET_KEY='your_secret_key'"
+  when: 
+    - minio_secret_key is not defined or minio_secret_key == omit
+    - not ansible_check_mode
+
+- name: Check if MinIO binary exists
+  stat:
+    path: /usr/local/bin/minio
+  register: minio_binary
+
+- name: Check if MinIO service exists
+  stat:
+    path: /etc/systemd/system/minio.service
+  register: minio_service
+
+# Group 1: Installation tasks (only run if MinIO is not installed)
+- name: Install MinIO and dependencies
+  block:
+    - name: Create MinIO user
+      user:
+        name: "{{ minio_user }}"
+        system: yes
+        shell: /sbin/nologin
+        createhome: no
+        state: present
+
+    - name: Download MinIO binary
+      get_url:
+        url: "{{ minio_binary_url }}"
+        dest: /usr/local/bin/minio
+        mode: '0755'
+        owner: "{{ minio_user }}"
+        group: "{{ minio_user }}"
+  when: minio_binary.stat.exists == false
+
+# Group 2: Check and create MinIO data and logs directories if they don't exist 
+- name: Ensure MinIO data and logs directories exist
+  file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ minio_user }}"
+    group: "{{ minio_user }}"
+    mode: '0755'
+  loop:
+    - "{{ minio_data_dir }}"
+    - "{{ minio_logs_dir }}"
+
+# Group 3.1: Always ensure service template is up to date
+- name: Create/Update MinIO systemd service
+  template:
+    src: minio.service.j2
+    dest: /etc/systemd/system/minio.service
+    owner: root
+    group: root
+    mode: '0644'
+    backup: yes
+  notify:
+    - Restart MinIO service
+
+# Group 3.2: Ensure MinIO is running (after all setup is complete)
+- name: Ensure MinIO is started and enabled
+  systemd:
+    name: minio
+    state: started
+    enabled: yes
+    daemon_reload: yes
+
+# Group 3: Health check and summary (always run)
+- name: Wait for MinIO to be ready
+  uri:
+    url: "http://localhost:9000/minio/health/live"
+    method: GET
+    status_code: 200
+  register: minio_health
+  retries: 30
+  delay: 10
+  until: minio_health.status == 200
+  ignore_errors: yes
+
+- name: Display MinIO installation summary
+  debug:
+    msg: |
+      MinIO installation complete!!!
+      Data Dir: {{ minio_data_dir }}
+      API: http://{{ ansible_default_ipv4.address }}:9000
+      Console: http://{{ ansible_default_ipv4.address }}:9001
+      👤 Access Key: {{ minio_access_key }}
+      🔑 Secret Key: {{ minio_secret_key }} 

@@ -1,0 +1,8 @@
+---
+# Loki S3 credentials are set in the group_vars/Loki_servers.yml file
+loki_s3_url: "http://10.24.13.27:9000"
+loki_s3_bucket_non_prod: "loki-non-prod-logs"
+loki_s3_bucket_prod: "loki-prod-logs"
+loki_log_level: "info"
+loki_log_retention_period_non_prod: "170h"
+loki_log_retention_period_prod: "720h"

@@ -1,0 +1,38 @@
+---
+# SonarQube Docker Server Group Variables
+# Override role defaults for this group of servers
+
+# Environment-specific settings
+sonarqube_web_host: "0.0.0.0"
+sonarqube_web_port: 9000
+
+# Production settings (override defaults)
+sonarqube_force_auth: false  # Set to true for production
+sonarqube_telemetry_enabled: false
+sonarqube_allow_anonymous_access: true  # Set to false to require login for all users
+
+# Memory settings (adjust based on server resources)
+sonarqube_java_opts: "-Xmx2g -Xms1g -XX:+HeapDumpOnOutOfMemoryError"
+postgres_shared_buffers: "256MB"
+postgres_max_connections: "200"
+
+# Installation options
+install_docker: true
+install_docker_compose: true
+configure_firewall: true
+restart_containers: false  # Set to true to force restart containers
+
+# Database Configuration
+# PostgreSQL password - can be set via environment variable POSTGRES_PASSWORD
+# or override here for environment-specific passwords
+postgres_password: "{{ lookup('env', 'POSTGRES_PASSWORD') | default(omit) }}"
+
+# Docker Configuration
+docker_compose_dir: "/opt/sonarqube-docker"
+docker_compose_file: "docker-compose.yml"
+
+# Volume Configuration
+sonarqube_data_dir: "/opt/sonarqube-docker/data"
+sonarqube_logs_dir: "/opt/sonarqube-docker/logs"
+sonarqube_extensions_dir: "/opt/sonarqube-docker/extensions"
+postgres_data_dir: "/opt/sonarqube-docker/postgres-data"

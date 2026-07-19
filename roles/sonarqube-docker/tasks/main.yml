@@ -1,0 +1,239 @@
+---
+# SonarQube Docker Installation Tasks
+
+# Group 1: Prerequisites
+- name: Ensure postgres_password is set
+  set_fact:
+    postgres_password: "{{ postgres_password | default(lookup('env', 'POSTGRES_PASSWORD') | default('sonarqube_default_password')) }}"
+  when: postgres_password is not defined or postgres_password == omit
+
+- name: Install Docker and Docker Compose
+  block:
+    - name: Update package cache
+      apt:
+        update_cache: yes
+      when: install_docker | default(true)
+
+    - name: Install required packages
+      apt:
+        name:
+          - apt-transport-https
+          - ca-certificates
+          - curl
+          - gnupg
+          - lsb-release
+        state: present
+      when: install_docker | default(true)
+
+    - name: Add Docker GPG key
+      apt_key:
+        url: https://download.docker.com/linux/ubuntu/gpg
+        state: present
+      when: install_docker | default(true)
+
+    - name: Add Docker repository
+      apt_repository:
+        repo: "deb [arch=amd64] https://download.docker.com/linux/ubuntu {{ ansible_distribution_release }} stable"
+        state: present
+      when: install_docker | default(true)
+
+    - name: Install Docker
+      apt:
+        name:
+          - docker-ce
+          - docker-ce-cli
+          - containerd.io
+        state: present
+        update_cache: yes
+      when: install_docker | default(true)
+
+    - name: Start and enable Docker service
+      systemd:
+        name: docker
+        state: started
+        enabled: yes
+      when: install_docker | default(true)
+
+    - name: Install Docker Compose
+      get_url:
+        url: "https://github.com/docker/compose/releases/latest/download/docker-compose-Linux-x86_64"
+        dest: /usr/local/bin/docker-compose
+        mode: '0755'
+      when: install_docker_compose | default(true)
+
+    - name: Create docker-compose symlink
+      file:
+        src: /usr/local/bin/docker-compose
+        dest: /usr/bin/docker-compose
+        state: link
+      when: install_docker_compose | default(true)
+      ignore_errors: yes
+
+# Group 2: Directory Setup
+- name: Create SonarQube directories
+  file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    group: "{{ item.group }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - { path: "{{ docker_compose_dir }}", owner: "root", group: "root", mode: "0755" }
+    - { path: "{{ sonarqube_data_dir }}", owner: "1000", group: "0", mode: "0775" }
+    - { path: "{{ sonarqube_logs_dir }}", owner: "1000", group: "0", mode: "0775" }
+    - { path: "{{ sonarqube_extensions_dir }}", owner: "1000", group: "0", mode: "0775" }
+    - { path: "{{ postgres_data_dir }}", owner: "999", group: "999", mode: "0700" }
+
+# Group 3: Configuration
+- name: Generate Docker Compose file
+  template:
+    src: docker-compose.yml.j2
+    dest: "{{ docker_compose_dir }}/{{ docker_compose_file }}"
+    owner: root
+    group: root
+    mode: '0644'
+  notify: Restart SonarQube Docker
+
+- name: Generate systemd service file
+  template:
+    src: sonarqube-docker.service.j2
+    dest: /etc/systemd/system/sonarqube-docker.service
+    owner: root
+    group: root
+    mode: '0644'
+  notify:
+    - Reload systemd
+    - Restart SonarQube Docker
+
+# Group 4: System Configuration
+- name: Configure kernel parameters for Elasticsearch
+  sysctl:
+    name: vm.max_map_count
+    value: '262144'
+    state: present
+    reload: yes
+
+- name: Configure additional kernel parameters for Elasticsearch
+  sysctl:
+    name: "{{ item.name }}"
+    value: "{{ item.value }}"
+    state: present
+    reload: yes
+  loop:
+    - { name: 'fs.file-max', value: '65536' }
+    - { name: 'vm.swappiness', value: '1' }
+
+- name: Configure firewall for SonarQube
+  ufw:
+    rule: allow
+    port: "{{ sonarqube_web_port }}"
+    proto: tcp
+    comment: "SonarQube web interface"
+  when: configure_firewall | default(true)
+
+# Group 5: Service Management
+- name: Ensure Docker is running
+  systemd:
+    name: docker
+    state: started
+    enabled: yes
+
+- name: Create Docker network if it doesn't exist
+  docker_network:
+    name: "{{ sonarqube_network_name }}"
+    state: present
+
+- name: Check if containers are running
+  shell: /usr/local/bin/docker-compose -f {{ docker_compose_dir }}/{{ docker_compose_file }} ps -q
+  register: running_containers
+  changed_when: false
+  failed_when: false
+
+- name: Stop containers if restart requested
+  shell: /usr/local/bin/docker-compose -f {{ docker_compose_dir }}/{{ docker_compose_file }} down -v --remove-orphans
+  when: restart_containers | default(false)
+  ignore_errors: yes
+
+- name: Ensure postgres user exists on host
+  user:
+    name: postgres
+    uid: 999
+    group: postgres
+    system: yes
+    create_home: no
+  ignore_errors: yes
+
+- name: Ensure postgres group exists on host
+  group:
+    name: postgres
+    gid: 999
+    system: yes
+  ignore_errors: yes
+
+- name: Test Docker Compose configuration
+  command: /usr/local/bin/docker-compose -f {{ docker_compose_dir }}/{{ docker_compose_file }} config
+  register: docker_compose_config
+  changed_when: false
+  failed_when: false
+
+- name: Check if containers are already running
+  shell: /usr/local/bin/docker-compose -f {{ docker_compose_dir }}/{{ docker_compose_file }} ps -q
+  register: containers_running
+  changed_when: false
+  failed_when: false
+
+- name: Start containers with Docker Compose (only if not running)
+  shell: /usr/local/bin/docker-compose -f {{ docker_compose_dir }}/{{ docker_compose_file }} up -d
+  register: docker_compose_up_result
+  when: containers_running.stdout == ""
+  changed_when: false
+
+- name: Enable and start SonarQube Docker service
+  systemd:
+    name: sonarqube-docker
+    state: started
+    enabled: yes
+    daemon_reload: yes
+
+- name: Wait for SonarQube to be ready
+  uri:
+    url: "http://localhost:{{ sonarqube_web_port }}/api/system/status"
+    method: GET
+    status_code: 200
+  register: sonarqube_status
+  until: sonarqube_status.status == 200
+  retries: 30
+  delay: 10
+  ignore_errors: yes
+
+- name: Display anonymous access configuration info
+  debug:
+    msg: |
+      Anonymous access is configured via environment variable SONAR_FORCE_AUTHENTICATION=false
+      
+      If you need to change this setting manually:
+      1. Log in to SonarQube as admin (admin/admin)
+      2. Go to Administration > Configuration > General Settings > Security
+      3. Find "Force user authentication" setting
+      4. Set to "True" to require authentication
+  when: sonarqube_allow_anonymous_access | default(true) and sonarqube_status.status == 200
+
+- name: Display SonarQube status
+  debug:
+    msg: |
+      !! SonarQube Docker installation completed !!
+      
+      SonarQube Version: {{ sonarqube_version }}
+      Web Interface: http://{{ ansible_default_ipv4.address }}:{{ sonarqube_web_port }}
+      Default Credentials: admin/admin
+      
+      ✅ Service Status: {{ 'Ready' if sonarqube_status.status == 200 else 'Starting (may take a few more minutes)' }}
+      
+      Docker Management:
+      - Start: sudo systemctl start sonarqube-docker
+      - Stop: sudo systemctl stop sonarqube-docker
+      - Restart: sudo systemctl restart sonarqube-docker
+      - Logs: docker-compose -f {{ docker_compose_dir }}/{{ docker_compose_file }} logs -f
+      
+      📁 Data Location: {{ sonarqube_data_dir }}
+      📁 Logs Location: {{ sonarqube_logs_dir }}

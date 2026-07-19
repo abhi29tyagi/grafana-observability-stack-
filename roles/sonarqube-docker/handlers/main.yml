@@ -1,0 +1,21 @@
+---
+# SonarQube Docker Handlers
+
+- name: Reload systemd
+  systemd:
+    daemon_reload: yes
+
+- name: Restart SonarQube Docker
+  shell: /usr/local/bin/docker-compose -f {{ docker_compose_dir }}/{{ docker_compose_file }} restart
+  register: sonarqube_docker_restart
+
+- name: Wait for SonarQube to be ready after restart
+  uri:
+    url: "http://localhost:{{ sonarqube_web_port }}/api/system/status"
+    method: GET
+    status_code: 200
+  register: sonarqube_restart_status
+  until: sonarqube_restart_status.status == 200
+  retries: 20
+  delay: 15
+  when: sonarqube_docker_restart is changed

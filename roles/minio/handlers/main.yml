@@ -1,0 +1,6 @@
+---
+- name: Restart MinIO service
+  systemd:
+    name: minio
+    state: restarted
+    daemon_reload: yes 

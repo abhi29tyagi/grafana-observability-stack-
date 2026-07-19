@@ -1,0 +1,78 @@
+---
+- name: Install Python3 venv and pip
+  apt:
+    name: 
+      - python3-venv
+      - python3-pip
+    state: present
+    update_cache: yes
+  when: cf_token | length > 0
+
+- name: Create Certbot virtual environment
+  command: python3 -m venv /root/certbot-env
+  args:
+    creates: /root/certbot-env/bin/activate
+  when: cf_token | length > 0
+
+- name: Install Certbot and Cloudflare plugin
+  pip:
+    name:
+      - certbot
+      - certbot-dns-cloudflare
+    virtualenv: /root/certbot-env
+    state: present
+  when: cf_token | length > 0
+
+- name: Create Cloudflare credentials directory
+  file:
+    path: /root/.secrets/certbot
+    state: directory
+    mode: '0700'
+    owner: root
+    group: root
+  when: cf_token | length > 0
+
+- name: Create Cloudflare credentials file
+  copy:
+    dest: /root/.secrets/certbot/cloudflare.ini
+    content: |
+      dns_cloudflare_api_token = {{ cf_token }}
+    mode: '0600'
+    owner: root
+    group: root
+  when: cf_token | length > 0
+
+- name: Debug domain variable
+  debug:
+    msg: "Domain is: '{{ domain }}'"
+  when: cf_token | length > 0
+
+- name: Check if certificate already exists
+  stat:
+    path: /etc/letsencrypt/live/{{ domain }}/fullchain.pem
+  register: cert_exists
+
+- name: Obtain Let's Encrypt certificate
+  command: /root/certbot-env/bin/certbot certonly --dns-cloudflare --dns-cloudflare-credentials /root/.secrets/certbot/cloudflare.ini -d {{ domain }} --dns-cloudflare-propagation-seconds 30 --non-interactive --agree-tos
+  when: not cert_exists.stat.exists and cf_token | length > 0
+
+- name: Create renewal script
+  copy:
+    dest: /usr/local/bin/renew_certbot.sh
+    content: |
+      #!/usr/bin/env bash
+      source /root/certbot-env/bin/activate
+      certbot renew --dns-cloudflare-propagation-seconds 30
+    mode: '0755'
+    owner: root
+    group: root
+  when: cf_token | length > 0
+
+- name: Add renewal cron job
+  cron:
+    name: "Renew Let's Encrypt certificates"
+    hour: "0"
+    minute: "0"
+    job: "/usr/local/bin/renew_certbot.sh >> /var/log/renew_certbot.log 2>&1"
+    state: present
+  when: cf_token | length > 0 

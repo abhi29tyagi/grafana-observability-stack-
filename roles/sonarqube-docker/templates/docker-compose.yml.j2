@@ -1,0 +1,90 @@
+services:
+  sonarqube-postgres:
+    image: postgres:{{ postgres_version }}
+    container_name: {{ postgres_container_name }}
+    environment:
+      POSTGRES_DB: {{ postgres_db }}
+      POSTGRES_USER: {{ postgres_user }}
+      POSTGRES_PASSWORD: {{ postgres_password }}
+    volumes:
+      - {{ postgres_data_dir }}:/var/lib/postgresql/data
+    user: "999:999"
+    command: >
+      postgres
+      -c shared_buffers={{ postgres_shared_buffers }}
+      -c max_connections={{ postgres_max_connections }}
+    networks:
+      - {{ sonarqube_network_name }}
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U {{ postgres_user }} -d {{ postgres_db }}"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  sonarqube:
+    image: sonarqube:{{ sonarqube_version }}
+    container_name: {{ sonarqube_container_name }}
+    depends_on:
+      sonarqube-postgres:
+        condition: service_healthy
+    environment:
+      SONAR_JDBC_URL: jdbc:postgresql://{{ postgres_container_name }}:5432/{{ postgres_db }}
+      SONAR_JDBC_USERNAME: {{ postgres_user }}
+      SONAR_JDBC_PASSWORD: {{ postgres_password }}
+      SONAR_ES_BOOTSTRAP_CHECKS_DISABLE: "true"
+      SONAR_ES_JAVAOPTS: "-Xmx1g -Xms1g -Dlog4j2.formatMsgNoLookups=true -Dlog4j2.disable.jmx=true"
+      SONAR_CE_JAVAOPTS: "-Xmx2g -Xms1g -XX:+HeapDumpOnOutOfMemoryError -Dlog4j2.formatMsgNoLookups=true -Dlog4j2.disable.jmx=true"
+      SONAR_WEB_JAVAOPTS: "-Xmx2g -Xms1g -XX:+HeapDumpOnOutOfMemoryError -Dlog4j2.formatMsgNoLookups=true -Dlog4j2.disable.jmx=true"
+{% if not sonarqube_telemetry_enabled %}
+      SONAR_TELEMETRY_ENABLE: "false"
+{% endif %}
+{% if sonarqube_allow_anonymous_access %}
+      SONAR_FORCE_AUTHENTICATION: "false"
+{% endif %}
+    volumes:
+      - {{ sonarqube_data_dir }}:/opt/sonarqube/data
+      - {{ sonarqube_logs_dir }}:/opt/sonarqube/logs
+      - {{ sonarqube_extensions_dir }}:/opt/sonarqube/extensions
+    user: "1000:0"
+    ports:
+      - "{{ sonarqube_web_host }}:{{ sonarqube_web_port }}:9000"
+    networks:
+      - {{ sonarqube_network_name }}
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:9000/api/system/status | grep -q UP || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 120s
+
+networks:
+  {{ sonarqube_network_name }}:
+    driver: bridge
+
+volumes:
+  sonarqube_data:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: {{ sonarqube_data_dir }}
+  sonarqube_logs:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: {{ sonarqube_logs_dir }}
+  sonarqube_extensions:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: {{ sonarqube_extensions_dir }}
+  postgres_data:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: {{ postgres_data_dir }}

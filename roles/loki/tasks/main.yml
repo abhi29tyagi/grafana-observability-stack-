@@ -1,0 +1,156 @@
+---
+- name: Validate MinIO secret key is provided for Loki
+  fail:
+    msg: "MINIO_SECRET_KEY environment variable must be set for Loki to connect to MinIO. Export it before running the playbook: export MINIO_SECRET_KEY='your_secret_key'"
+  when: 
+    - loki_s3_secret_key is not defined or loki_s3_secret_key == omit
+    - not ansible_check_mode
+
+- name: Check if Loki binary exists
+  stat:
+    path: /usr/local/bin/loki
+  register: loki_binary
+
+- name: Check if Loki service exists
+  stat:
+    path: /etc/systemd/system/loki.service
+  register: loki_service
+
+# Group 1: Installation tasks (only run if Loki is not installed)
+- name: Install Loki binary and dependencies
+  block:
+    - name: Create loki user
+      user:
+        name: loki
+        shell: /usr/sbin/nologin
+        system: yes
+        create_home: no
+
+    - name: Install unzip
+      apt:
+        name: unzip
+        state: present
+
+    - name: Download Loki binary
+      get_url:
+        url: https://github.com/grafana/loki/releases/download/v3.5.3/loki-linux-amd64.zip
+        dest: /tmp/loki-linux-amd64.zip
+        mode: '0644'
+
+    - name: Unzip Loki binary
+      unarchive:
+        src: /tmp/loki-linux-amd64.zip
+        dest: /usr/local/bin/
+        remote_src: yes
+        creates: /usr/local/bin/loki-linux-amd64
+
+    - name: Rename Loki binary
+      command: mv /usr/local/bin/loki-linux-amd64 /usr/local/bin/loki
+        creates=/usr/local/bin/loki
+
+    - name: Set permissions on Loki binary
+      file:
+        path: /usr/local/bin/loki
+        owner: loki
+        group: loki
+        mode: '0755'
+
+    - name: Create Loki config directory
+      file:
+        path: /etc/loki
+        state: directory
+        owner: loki
+        group: loki
+        mode: '0755'
+
+    - name: Create systemd service for Loki
+      copy:
+        dest: /etc/systemd/system/loki.service
+        content: |
+          [Unit]
+          Description=Loki Log Aggregation System
+          After=network.target
+
+          [Service]
+          User=loki
+          Group=loki
+          ExecStart=/usr/local/bin/loki -config.file=/etc/loki/loki-config.yaml
+          StandardOutput=append:/var/log/loki/loki.log
+          StandardError=append:/var/log/loki/loki.log
+          Restart=on-failure
+
+          [Install]
+          WantedBy=multi-user.target
+        owner: root
+        group: root
+        mode: '0644'
+  when: loki_binary.stat.exists == false or loki_service.stat.exists == false
+
+# Group 2: Directory creation (check existence and create if missing)
+- name: Check if Loki directories exist
+  stat:
+    path: "{{ item }}"
+  register: loki_dirs
+  loop:
+    - /var/log/loki
+    - /var/loki
+    - /var/loki/tsdb-shipper-active
+    - /var/loki/tsdb-shipper-cache
+    - /var/loki/compactor
+    - /var/loki/chunks
+    - /var/loki/rules
+    - /var/loki/wal
+
+- name: Create missing Loki directories
+  file:
+    path: "{{ item.item }}"
+    state: directory
+    owner: loki
+    group: loki
+    mode: '0755'
+  loop: "{{ loki_dirs.results }}"
+  when: not item.stat.exists
+
+# Group 3: Configuration tasks (always run for idempotency)
+- name: Debug Loki variables
+  debug:
+    msg: |
+      loki_env: {{ loki_env }}
+      loki_log_retention_period_non_prod: {{ loki_log_retention_period_non_prod }}
+      loki_log_retention_period_prod: {{ loki_log_retention_period_prod }}
+      loki_s3_bucket_non_prod: {{ loki_s3_bucket_non_prod }}
+      loki_s3_bucket_prod: {{ loki_s3_bucket_prod }}
+      conditional test: {% if loki_env == 'prod' %}{{ loki_log_retention_period_prod }}{% else %}{{ loki_log_retention_period_non_prod }}{% endif %}
+
+- name: Force upload Loki config file
+  template:
+    src: loki-config.yaml.j2
+    dest: /etc/loki/loki-config.yaml
+    owner: loki
+    group: loki
+    mode: '0644'
+    force: yes
+  notify:
+    - Reload systemd 
+    - Restart Loki
+
+# Ensure Loki is running (after all configuration is complete)
+- name: Ensure Loki is started and enabled
+  systemd:
+    name: loki
+    enabled: yes
+    state: started
+
+# Group 4: Log rotation configuration (always run)
+- name: Configure logrotate for Loki logs using common role
+  include_role:
+    name: common
+    tasks_from: logrotate
+  vars:
+    logrotate_name: loki
+    logrotate_log_path: /var/log/loki/loki.log
+    logrotate_owner: loki
+    logrotate_group: loki
+    logrotate_mode: '0640'
+    logrotate_rotate: 7
+

@@ -1,0 +1,37 @@
+---
+# SonarQube Docker Role Default Variables
+
+# SonarQube Configuration
+sonarqube_version: "25.8.0.112029-community"
+sonarqube_web_port: 9000
+sonarqube_web_host: "0.0.0.0"
+sonarqube_container_name: "sonarqube"
+sonarqube_java_opts: "-Xmx2g -Xms1g -Dlog4j2.formatMsgNoLookups=true -Dlog4j2.disable.jmx=true"
+sonarqube_telemetry_enabled: false
+sonarqube_allow_anonymous_access: true  # Set to false to require login
+
+# PostgreSQL Configuration
+postgres_version: "15-alpine"
+postgres_container_name: "sonarqube-postgres"
+postgres_db: "sonarqube"
+postgres_user: "sonarqube"
+postgres_password: "{{ lookup('env', 'POSTGRES_PASSWORD') | default('sonarqube_default_password') }}"
+postgres_shared_buffers: "256MB"
+postgres_max_connections: 100
+
+# Installation Options
+install_docker: true
+install_docker_compose: true
+configure_firewall: true
+restart_containers: false  # Set to true to force restart containers
+
+# Directory Configuration
+docker_compose_dir: "/opt/sonarqube-docker"
+docker_compose_file: "docker-compose.yml"
+sonarqube_data_dir: "/opt/sonarqube-docker/data"
+sonarqube_logs_dir: "/opt/sonarqube-docker/logs"
+sonarqube_extensions_dir: "/opt/sonarqube-docker/extensions"
+postgres_data_dir: "/opt/sonarqube-docker/postgres-data"
+
+# Network Configuration
+sonarqube_network_name: "sonarqube-network"

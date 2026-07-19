@@ -1,0 +1,6 @@
+---
+# MinIO Configuration
+# You can override these with environment variables for security
+# MinIO Access Credentials (CHANGE THESE IN PRODUCTION!)
+minio_access_key: "minioadmin"
+minio_secret_key: "{{ lookup('env', 'MINIO_SECRET_KEY') | default(omit) }}"

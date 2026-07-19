@@ -1,0 +1,282 @@
+---
+# The following are the manual steps for backup and restore of Grafana on new target server.
+# This is to be used after Grafana is installed on the target server.
+
+# Backup these paths
+# sudo tar czvf grafana_backup.tar.gz /etc/grafana /var/lib/grafana /var/log/grafana
+
+# Stop Grafana on target server (if it's running..)
+# sudo systemctl stop grafana-server
+
+# Extract the backup
+# sudo tar xzvf grafana_backup.tar.gz -C /
+
+# Ensure ownership
+# sudo chown -R grafana:grafana /etc/grafana /var/lib/grafana /var/log/grafana
+
+
+- name: Check if Grafana is installed
+  package_facts:
+    manager: apt
+
+- name: Check if Grafana service exists
+  stat:
+    path: /etc/systemd/system/grafana-server.service
+  register: grafana_service_file
+
+# Group 1: Installation tasks (only run if Grafana is not installed)
+- name: Install Grafana and dependencies
+  block:
+    - name: Add Grafana APT key
+      apt_key:
+        url: https://packages.grafana.com/gpg.key
+        state: present
+
+    - name: Add Grafana APT repository
+      apt_repository:
+        repo: "deb https://packages.grafana.com/oss/deb stable main"
+        state: present
+        filename: grafana
+
+    - name: Update apt cache
+      apt:
+        update_cache: yes
+
+    - name: Install Grafana
+      apt:
+        name: grafana
+        state: present
+
+    - name: Ensure Grafana is started and enabled
+      systemd:
+        name: grafana-server
+        enabled: yes
+        state: started
+  when: grafana_service_file.stat.exists == false
+
+# Ensure Grafana is running (regardless of installation status)
+- name: Ensure Grafana is started and enabled
+  systemd:
+    name: grafana-server
+    enabled: yes
+    state: started
+
+# Group 2: SSL certificate configuration (only run if cf_token is provided)
+- name: Configure SSL certificates for Grafana
+  block:
+    - name: Create cert and key files from a common role
+      include_role:
+        name: common
+        tasks_from: createCertAndKey
+
+    - name: Get Grafana user from systemd service
+      shell: "systemctl show grafana-server --property=User --value"
+      register: grafana_user
+      changed_when: false
+      failed_when: false
+
+    - name: Debug Grafana user
+      debug:
+        msg: "Grafana service user: {{ grafana_user.stdout }}"
+
+    - name: Check if Let's Encrypt directories exist
+      stat:
+        path: "{{ item }}"
+      register: letsencrypt_dirs
+      loop:
+        - "/etc/letsencrypt"
+        - "/etc/letsencrypt/live"
+        - "/etc/letsencrypt/archive"
+        - "/etc/letsencrypt/live/{{ domain }}"
+        - "/etc/letsencrypt/archive/{{ domain }}"
+
+    - name: Create missing Let's Encrypt directories
+      file:
+        path: "{{ item.item }}"
+        state: directory
+        owner: root
+        group: "{{ grafana_user.stdout | default('grafana') }}"
+        mode: '0755'
+      loop: "{{ letsencrypt_dirs.results }}"
+      when: not item.stat.exists
+
+    - name: Set proper permissions on Let's Encrypt directories
+      file:
+        path: "{{ item }}"
+        owner: root
+        group: "{{ grafana_user.stdout | default('grafana') }}"
+        mode: '0755'
+      loop:
+        - "/etc/letsencrypt/live/{{ domain }}"
+        - "/etc/letsencrypt/archive/{{ domain }}"
+
+    - name: Find the latest Let's Encrypt certificate files
+      find:
+        paths: "/etc/letsencrypt/archive/{{ domain }}"
+        patterns: 
+          - "fullchain*.pem"
+          - "privkey*.pem"
+        file_type: file
+      register: cert_files
+
+    - name: Set proper permissions on latest Let's Encrypt certificate files
+      file:
+        path: "{{ item.path }}"
+        owner: root
+        group: "{{ grafana_user.stdout | default('grafana') }}"
+        mode: '0640'
+      loop: "{{ cert_files.files }}"
+
+    - name: Set proper permissions on Let's Encrypt symbolic links
+      file:
+        path: "{{ item }}"
+        owner: root
+        group: "{{ grafana_user.stdout | default('grafana') }}"
+        mode: '0644'
+      loop:
+        - "/etc/letsencrypt/live/{{ domain }}/fullchain.pem"
+        - "/etc/letsencrypt/live/{{ domain }}/privkey.pem"
+  when: cf_token | length > 0
+
+# Group 3: Configuration tasks (always run for idempotency)
+- name: Update Grafana configuration
+  block:
+    - name: Update server domain in Grafana config
+      lineinfile:
+        path: /etc/grafana/grafana.ini
+        regexp: '^domain\s*='
+        line: "domain = {{ domain }}"
+        state: present
+        insertafter: '^\[server\]'
+
+    - name: Update server cert file in Grafana config
+      lineinfile:
+        path: /etc/grafana/grafana.ini
+        regexp: '^cert_file\s*='
+        line: "cert_file = /etc/letsencrypt/live/{{ domain }}/fullchain.pem"
+        state: present
+        insertafter: '^\[server\]'
+
+    - name: Update server cert key in Grafana config
+      lineinfile:
+        path: /etc/grafana/grafana.ini
+        regexp: '^cert_key\s*='
+        line: "cert_key = /etc/letsencrypt/live/{{ domain }}/privkey.pem"
+        state: present
+        insertafter: '^\[server\]'
+  when: cf_token | length > 0
+  notify: restart grafana
+
+- name: Configure Google OAuth in grafana.ini
+  when: grafana_oauth_google_enabled | bool
+  block:
+    - name: Ensure [auth] section has allow_sign_up
+      lineinfile:
+        path: /etc/grafana/grafana.ini
+        regexp: '^allow_sign_up\s*='
+        line: "allow_sign_up = {{ grafana_allow_sign_up | ternary('true','false') }}"
+        state: present
+        insertafter: '^\[auth\]'
+
+    - name: Enable Google OAuth
+      lineinfile:
+        path: /etc/grafana/grafana.ini
+        regexp: '^enabled\s*='
+        line: "enabled = true"
+        insertafter: '^\[auth.google\]'
+
+    - name: Set Google OAuth client_id
+      lineinfile:
+        path: /etc/grafana/grafana.ini
+        regexp: '^client_id\s*='
+        line: "client_id = {{ grafana_oauth_google_client_id }}"
+        insertafter: '^\[auth.google\]'
+
+    - name: Set Google OAuth client_secret
+      lineinfile:
+        path: /etc/grafana/grafana.ini
+        regexp: '^client_secret\s*='
+        line: "client_secret = {{ grafana_oauth_google_client_secret }}"
+        insertafter: '^\[auth.google\]'
+
+    - name: Set Google OAuth scopes
+      lineinfile:
+        path: /etc/grafana/grafana.ini
+        regexp: '^scopes\s*='
+        line: "scopes = {{ grafana_oauth_google_scopes }}"
+        insertafter: '^\[auth.google\]'
+
+    - name: Set Google OAuth auth_url if provided
+      lineinfile:
+        path: /etc/grafana/grafana.ini
+        regexp: '^auth_url\s*='
+        line: "auth_url = {{ grafana_oauth_google_auth_url }}"
+        insertafter: '^\[auth.google\]'
+      when: grafana_oauth_google_auth_url | length > 0
+
+    - name: Set Google OAuth token_url if provided
+      lineinfile:
+        path: /etc/grafana/grafana.ini
+        regexp: '^token_url\s*='
+        line: "token_url = {{ grafana_oauth_google_token_url }}"
+        insertafter: '^\[auth.google\]'
+      when: grafana_oauth_google_token_url | length > 0
+
+    - name: Set Google OAuth allowed_domains if provided
+      lineinfile:
+        path: /etc/grafana/grafana.ini
+        regexp: '^allowed_domains\s*='
+        line: "allowed_domains = {{ grafana_oauth_google_allowed_domains | join(',') }}"
+        insertafter: '^\[auth.google\]'
+      when: grafana_oauth_google_allowed_domains | length > 0
+
+    - name: Set Google OAuth allowed_groups if provided
+      lineinfile:
+        path: /etc/grafana/grafana.ini
+        regexp: '^allowed_groups\s*='
+        line: "allowed_groups = {{ grafana_oauth_google_allowed_groups | join(',') }}"
+        insertafter: '^\[auth.google\]'
+      when: grafana_oauth_google_allowed_groups | length > 0
+
+    - name: Set Google OAuth use_pkce
+      lineinfile:
+        path: /etc/grafana/grafana.ini
+        regexp: '^use_pkce\s*='
+        line: "use_pkce = {{ grafana_oauth_google_use_pkce | ternary('true','false') }}"
+        insertafter: '^\[auth.google\]'
+
+    - name: Configure auto_login if enabled
+      lineinfile:
+        path: /etc/grafana/grafana.ini
+        regexp: '^oauth_auto_login\s*='
+        line: "oauth_auto_login = {{ grafana_oauth_auto_login | ternary('true','false') }}"
+        insertafter: '^\[auth\]'
+
+    - name: Configure role attribute path if provided
+      lineinfile:
+        path: /etc/grafana/grafana.ini
+        regexp: '^role_attribute_path\s*='
+        line: "role_attribute_path = {{ grafana_oauth_role_attribute_path }}"
+        insertafter: '^\[auth\]'
+      when: grafana_oauth_role_attribute_path | length > 0
+
+    - name: Configure allow_assign_grafana_admin
+      lineinfile:
+        path: /etc/grafana/grafana.ini
+        regexp: '^allow_assign_grafana_admin\s*='
+        line: "allow_assign_grafana_admin = {{ grafana_oauth_allow_assign_grafana_admin | ternary('true','false') }}"
+        insertafter: '^\[auth\]'
+  notify: restart grafana
+
+# Group 5: Log rotation configuration (always run)
+- name: Configure logrotate for Grafana logs using common role
+  include_role:
+    name: common
+    tasks_from: logrotate
+  vars:
+    logrotate_name: grafana
+    logrotate_log_path: /var/log/grafana/grafana.log
+    logrotate_owner: grafana
+    logrotate_group: grafana
+    logrotate_mode: '0640'
+    logrotate_rotate: 7

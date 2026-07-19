@@ -1,0 +1,5 @@
+---
+- hosts: loki_servers
+  become: yes
+  roles:
+    - loki 

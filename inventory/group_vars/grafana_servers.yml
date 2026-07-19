@@ -1,0 +1,3 @@
+# Pass these variables from the environment e.g. export CF_TOKEN=1234567890 DOMAIN=example.com
+cf_token: "{{ lookup('env', 'CF_TOKEN') | default('') }}"
+domain: "grafana.weareonwork.com"

@@ -1,0 +1,8 @@
+---
+- name: Install SonarQube using Docker
+  hosts: sonarqube_servers
+  become: yes
+  gather_facts: yes
+  
+  roles:
+    - sonarqube-docker

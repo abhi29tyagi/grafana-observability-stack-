@@ -1,0 +1,17 @@
+[Unit]
+Description=MinIO Object Storage
+After=network.target
+
+[Service]
+User={{ minio_user }}
+Group={{ minio_user }}
+Environment="MINIO_ROOT_USER={{ minio_access_key }}"
+Environment="MINIO_ROOT_PASSWORD={{ minio_secret_key }}"
+ExecStart=/usr/local/bin/minio server {{ minio_data_dir }} --console-address ":{{ minio_console_port }}" --address ":{{ minio_api_port }}"
+StandardOutput=append:{{ minio_logs_dir }}/minio.log
+StandardError=append:{{ minio_logs_dir }}/minio.log
+Restart=always
+LimitNOFILE={{ minio_file_limit }}
+
+[Install]
+WantedBy=multi-user.target 

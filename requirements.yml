@@ -1,0 +1,14 @@
+# Ansible Galaxy requirements for Grafana Observability Stack
+# Install with: ansible-galaxy install -r requirements.yml
+
+# Collections
+collections:
+  - name: community.general
+    version: ">=3.0.0"
+  - name: ansible.posix
+    version: ">=1.0.0"
+
+# Roles (if needed for future enhancements)
+# roles:
+#   - name: geerlingguy.docker
+#     version: ">=4.0.0"
